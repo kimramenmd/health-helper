@@ -1,8 +1,9 @@
 // Одностраничное приложение: hash-роутер, действия на экранах, сохранение в телефоне.
 // Экраны строит views.js (с экранированием), здесь — только поведение.
 import * as db from './db.js';
-import { todayLocal } from './dates.js';
-import { icsDataUrl, visitIcs } from './ics.js';
+import { addDays, todayLocal } from './dates.js';
+import { icsDataUrl, medsIcs, visitIcs } from './ics.js';
+import { SLOTS } from './meds.js';
 import * as store from './store.js';
 import { render } from './views.js';
 
@@ -28,9 +29,11 @@ const here = (path) => new URL(path, window.location.href).href;
 function show() {
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
-  const ctx = { state, today: todayLocal(), flash };
+  const d = new Date();
+  const ctx = { state, today: todayLocal(d), now: nowLocal(d), flash };
   flash = [];
   shownDay = ctx.today;
+  shownAt = d.getTime();
   let out;
   try {
     out = render(window.location.hash, ctx);
@@ -59,10 +62,14 @@ function afterRender() {
 
 window.addEventListener('hashchange', () => { show(); window.scrollTo(0, 0); });
 // Вернулись в приложение на следующий день — пересчитать «сегодня». В тот же день не трогаем экран,
-// чтобы не сбросить заполненную форму (например, после выбора фото).
+// чтобы не сбросить заполненную форму (например, после выбора фото). Исключение — экран «Таблетки»:
+// «Сейчас / Следующий приём» зависит от часов, его обновляем, если прошло больше 5 минут.
 let shownDay = todayLocal();
+let shownAt = Date.now();
+const onMeds = () => ['', '#', '#/'].includes(window.location.hash);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayLocal() !== shownDay) {
+  if (document.visibilityState !== 'visible') return;
+  if (todayLocal() !== shownDay || (onMeds() && Date.now() - shownAt > 5 * 60000)) {
     shownDay = todayLocal();
     show();
   }
@@ -99,13 +106,32 @@ function handleForm(f) {
   const fd = new FormData(f);
   if (kind === 'doc-upload') { upload(f, fd); return; }
   if (kind === 'add-test') { addTest(fd); return; }
+  if (kind === 'med-save') { saveMed(f, fd); return; }
   mutate(() => {
     switch (kind) {
+      case 'med-take': {
+        const day = String(fd.get('date') || '');
+        const today = todayLocal();
+        if (day !== today && day !== addDays(today, -1)) throw new Error('Отметить можно только сегодняшний приём');
+        db.takeMeds(state, day, String(fd.get('slot') || ''), String(fd.get('part') || ''), nowSeconds());
+        if (navigator.vibrate) navigator.vibrate(10);
+        return null;
+      }
+      case 'med-untake':
+        db.untakeMeds(state, String(fd.get('date') || ''), String(fd.get('slot') || ''), String(fd.get('part') || ''));
+        return null;
+      case 'med-delete':
+        db.deleteMed(state, id);
+        return '#/';
+      case 'med-slots':
+        db.setMedSlots(state, Object.fromEntries(SLOTS.map((s) => [s, String(fd.get(s) || '')])));
+        flash = ['Время приёмов сохранено. Добавьте напоминания в Календарь ещё раз.'];
+        return null;
       case 'plan': {
         const byId = new Map(state.tests.map((t) => [t.id, t]));
         const ids = String(fd.get('ids') || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s))
           .map(Number).filter((i) => byId.has(i) && byId.get(i).status === 'planned');
-        if (!ids.length) return '#/';
+        if (!ids.length) return '#/labs';
         const day = String(fd.get('day') || '');
         if (!day) throw new Error('Выберите день визита');
         const v = db.createVisit(state, ids, day, text(fd, 'lab'), text(fd, 'branch'), String(fd.get('at') || '08:00'));
@@ -116,7 +142,7 @@ function handleForm(f) {
         return null;
       case 'visit-cancel':
         db.cancelVisit(state, id);
-        return '#/';
+        return '#/labs';
       case 'visit-done': {
         const v = db.visit(state, id);
         if (!v || v.status !== 'planned') throw new Error('Визит уже отмечен');
@@ -125,7 +151,7 @@ function handleForm(f) {
       }
       case 'course-end':
         flash = db.setCourseEnd(state, id, String(fd.get('end') || '') || null);
-        return '#/';
+        return '#/labs';
       case 'step':
         db.toggleStep(state, id);
         return null;
@@ -134,7 +160,7 @@ function handleForm(f) {
         return null;
       case 'test-date':
         flash = db.setTestDate(state, id, String(fd.get('day') || ''));
-        return '#/';
+        return '#/labs';
       case 'add-course': {
         const name = text(fd, 'name');
         if (!name) throw new Error('Укажите препарат');
@@ -159,7 +185,23 @@ function addTest(fd) {
     window.scrollTo(0, 0);
     return;
   }
-  mutate(() => { db.addTest(state, t); return '#/'; });
+  mutate(() => { db.addTest(state, t); return '#/labs'; });
+}
+
+/** Лекарство: ошибка — над полями, форма не сбрасывается. */
+function saveMed(f, fd) {
+  const err = document.getElementById('err');
+  let m;
+  try {
+    m = db.medFromForm(fd, state, todayLocal());
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+    window.scrollTo(0, 0);
+    return;
+  }
+  const medId = f.dataset.id ? Number(f.dataset.id) : null;
+  mutate(() => { flash = db.saveMed(state, medId, m); return '#/'; });
 }
 
 function showRule() {
@@ -184,6 +226,12 @@ root.addEventListener('change', (e) => {
     dx.value = t.value;
     dx.checked = true;
   } else if (t.name === 'rule') showRule();
+  else if (t.matches('[data-course-sel]')) {
+    // выбрали курс — последний день берём из курса (одна дата на двоих)
+    const opt = t.selectedOptions[0];
+    const end = document.getElementById('me');
+    if (opt && opt.value && end) end.value = opt.dataset.end || '';
+  }
 });
 
 root.addEventListener('click', (e) => {
@@ -295,12 +343,12 @@ async function setupDoc() {
 
 /** Кладём .ics в кэш, service worker отдаёт его по обычному адресу сайта с типом text/calendar —
  *  так iPhone (и в Safari, и с экрана «Домой») показывает окно «Добавить всё». */
-async function icsUrl(visitId, ics) {
+async function icsUrl(name, ics, file) {
   if (!('caches' in window) || !swReady()) return null;
-  const url = here(`ics/visit-${visitId}.ics`);
+  const url = here(`ics/${name}.ics`);
   const c = await caches.open('zdorovie-ics');
   await c.put(url, new Response(ics, {
-    headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="visit.ics"' },
+    headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': `inline; filename="${file}"` },
   }));
   return url;
 }
@@ -308,15 +356,27 @@ async function icsUrl(visitId, ics) {
 async function setupIcs() {
   const a = document.getElementById('ics');
   if (!a) return;
-  const v = db.visit(state, Number(a.dataset.ics));
-  if (!v) return;
-  const { events, text: ics } = visitIcs(v, testsOf(v), { now: nowLocal(), salt: state.salt });
+  let name;
+  let file;
+  let built;
+  if (a.dataset.ics === 'meds') {
+    built = medsIcs(state, { now: nowLocal(), salt: state.salt });
+    name = 'meds';
+    file = 'tabletki.ics';
+  } else {
+    const v = db.visit(state, Number(a.dataset.ics));
+    if (!v) return;
+    built = visitIcs(v, testsOf(v), { now: nowLocal(), salt: state.salt });
+    name = `visit-${v.id}`;
+    file = 'visit.ics';
+  }
+  const { events, text: ics } = built;
   if (!events.length) { a.hidden = true; return; }
   const alt = document.getElementById('ics-alt');
   const blobUrl = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
   urls.push(blobUrl);
   if (isIOS) {
-    const sw = await icsUrl(v.id, ics).catch(() => null);
+    const sw = await icsUrl(name, ics, file).catch(() => null);
     if (sw) {
       a.href = sw;
       alt.href = icsDataUrl(ics);
@@ -324,11 +384,11 @@ async function setupIcs() {
     } else {
       a.href = icsDataUrl(ics);
       alt.href = blobUrl;
-      alt.download = 'visit.ics';
+      alt.download = file;
     }
   } else {
     a.href = blobUrl;
-    a.download = 'visit.ics';
+    a.download = file;
     alt.href = icsDataUrl(ics);
     alt.textContent = 'Не скачалось? Открыть как календарь';
   }
@@ -365,13 +425,15 @@ async function restoreFrom(obj) {
 async function importObj(obj) {
     if (store.isBackup(obj)) { await restoreFrom(obj); return; }
     db.fromDict(obj); // сначала проверить файл, потом спрашивать про замену
-    if (!db.isEmpty(state) && !window.confirm('Заменить назначения, курсы и визиты данными из файла? Документы в «Карте» останутся.')) return;
+    const withMeds = 'meds' in obj;
+    const ask = `Заменить назначения, курсы и визиты данными из файла? Документы в «Карте» останутся. ${withMeds ? 'Список таблеток тоже заменится.' : 'Таблетки останутся.'}`;
+    if ((!db.isEmpty(state) || (withMeds && state.meds.length)) && !window.confirm(ask)) return;
     const next = store.importSeed(state, obj);
     store.save(next);
     state = next;
     persist();
     flash = ['Данные загружены.'];
-    go('#/');
+    go(withMeds ? '#/' : '#/labs');
 }
 
 seedInput.addEventListener('change', async () => {

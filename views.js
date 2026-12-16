@@ -4,6 +4,7 @@ import * as db from './db.js';
 import { MAX_DATE, addDays, day, diffDays, fmt, maxDate, month, weekday, year } from './dates.js';
 import { WEEKDAYS, WEEKDAYS_SHORT, groupTests, isWorkday } from './grouping.js';
 import { html, raw } from './html.js';
+import * as M from './meds.js';
 import { getPrep, PREPS } from './prep.js';
 import { resultDate, schedule } from './reminders.js';
 import { evaluate } from './rules.js';
@@ -45,6 +46,7 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  pill: '<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>',
 };
 
 export function icon(name, size = 22, sw = 2) {
@@ -56,7 +58,8 @@ export function icon(name, size = 22, sw = 2) {
 // ---------- каркас (base.html) ----------
 
 const TABS = [
-  ['labs', '#/', 'tube', 'Анализы'],
+  ['meds', '#/', 'pill', 'Таблетки'],
+  ['labs', '#/labs', 'tube', 'Анализы'],
   ['card', '#/card', 'doc', 'Карта'],
   ['doctors', '#/doctors', 'steth', 'Врачи'],
   ['more', '#/more', 'dots', 'Ещё'],
@@ -222,7 +225,7 @@ export function planView({ state, today }, params) {
   const byId = new Map(db.tests(state).map((t) => [t.id, t]));
   const chosen = (params.get('ids') || '').split(',').map((s) => s.trim())
     .filter((s) => /^\d+$/.test(s) && byId.has(+s)).map((s) => byId.get(+s));
-  if (!chosen.length) return { redirect: '#/' };
+  if (!chosen.length) return { redirect: '#/labs' };
   const cs = db.coursesMap(state);
   const rs = db.resultsMap(state);
   const earliest = chosen.map((t) => evaluate(t.timing_rule, cs, rs).earliest || today).reduce(maxDate);
@@ -235,7 +238,7 @@ export function planView({ state, today }, params) {
   const n = chosen.length;
   const ewd = weekday(earliest);
 
-  const body = html`<a class="back" href="#/">${icon('back', 24)} Анализы</a>
+  const body = html`<a class="back" href="#/labs">${icon('back', 24)} Анализы</a>
 <form id="plan" data-form="plan" class="stack">
   <input type="hidden" name="ids" value="${chosen.map((t) => t.id).join(',')}">
   <div class="col6 px4">
@@ -275,7 +278,7 @@ export function planView({ state, today }, params) {
 </form>`;
   const cta = html`<div class="cta"><div class="in">
   <button class="btn" type="submit" form="plan">${icon('cal', 20)} Поставить визит</button>
-  <a class="btn ghost" href="#/">Отмена</a>
+  <a class="btn ghost" href="#/labs">Отмена</a>
 </div></div>`;
   return page('Один поход', 'labs', body, { cta, wrap: ' has-cta' });
 }
@@ -333,7 +336,7 @@ function visitTests(state, v) {
   return v.tests.filter((i) => byId.has(i)).map((i) => byId.get(i));
 }
 
-const notFound = (what, back = '#/', backLabel = 'Анализы', tab = 'labs') => page(what, tab, html`<a class="back" href="${back}">${icon('back', 24)} ${backLabel}</a>
+const notFound = (what, back = '#/labs', backLabel = 'Анализы', tab = 'labs') => page(what, tab, html`<a class="back" href="${back}">${icon('back', 24)} ${backLabel}</a>
 <main class="stack"><div class="empty">${what} не найден. Возможно, его удалили или отменили.</div></main>`);
 
 export function visitView({ state, today }, visitId) {
@@ -353,7 +356,7 @@ export function visitView({ state, today }, visitId) {
     : days > 1 ? `Через ${days} дн.` : 'Дата прошла — отметьте, сдали ли';
 
   const body = html`<div class="between center">
-  <a class="back" href="#/">${icon('back', 24)} Анализы</a>
+  <a class="back" href="#/labs">${icon('back', 24)} Анализы</a>
 </div>
 <main class="stack">
   <div class="col6 px4">
@@ -534,7 +537,7 @@ export function addView({ state, today }) {
   const rules = [['after_course_end', 'После курса'], ['fixed_date', 'В дату'], ['interval_from', 'Через N месяцев'],
     ['after_result', 'Если прошлый вне нормы'], ['on_demand', 'Когда врач скажет']].map(([k, l]) => [`r${k}`, k, l]);
 
-  const body = html`<a class="back" href="#/">${icon('back', 24)} Отмена</a>
+  const body = html`<a class="back" href="#/labs">${icon('back', 24)} Отмена</a>
 <form id="f" data-form="add-test" class="stack">
   <h1 class="sm px4">Новое назначение</h1>
   <div class="flash" id="err" hidden></div>
@@ -694,11 +697,249 @@ export function moreView({ state, today, flash }) {
   </section>
   <section class="sec">
     <h2>Напоминания</h2>
-    <div class="box"><span class="lead">Напоминания ставит Календарь iPhone: откройте визит и нажмите «Добавить в Календарь».</span></div>
+    <div class="box"><span class="lead">Напоминания ставит Календарь iPhone: для таблеток — на экране «Таблетки», для анализов — в визите, кнопка «Добавить в Календарь».</span></div>
   </section>
   <p class="note">Данные лежат только в этом телефоне, ни на какой сервер не отправляются. Если удалить приложение с экрана «Домой», данные удалятся вместе с ним — заранее сохраните копию.</p>
 </main>`;
   return page('Ещё', 'more', body);
+}
+
+// ---------- таблетки ----------
+
+const hhmm = (dt) => (String(dt || '').split('T')[1] || '').slice(0, 5);
+const cap1 = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const hasInside = (p) => p.meds.some((m) => !M.isOutside(m));
+const doneWord = (p) => (hasInside(p) ? 'Выпито' : 'Сделано');
+const takeWord = (p) => (!hasInside(p) ? 'Сделал' : p.meds.length > 1 ? 'Выпил всё' : 'Выпил');
+const partName = (p) => `${M.SLOT_NAMES[p.slot]}${p.part === 'before' ? ' · до еды' : ''}`;
+const STATUS = { now: 'Сейчас', ahead: 'Впереди', missed: 'Пропущено' };
+
+const partInputs = (p) => html`<input type="hidden" name="date" value="${p.date}"><input type="hidden" name="slot" value="${p.slot}"><input type="hidden" name="part" value="${p.part}">`;
+
+function medItem(m) {
+  const food = M.foodText(m);
+  return html`<li><b>${m.name}</b><span>${M.doseText(m)}${food ? ` · ${food}` : ''}</span></li>`;
+}
+
+/** Подгруппа в карточке «Сейчас»: время и подпись, что пить, своя кнопка. */
+function heroPart(p, canTake) {
+  const inside = p.meds.filter((m) => !M.isOutside(m));
+  const outside = p.meds.filter(M.isOutside);
+  return html`<div class="part${p.status === 'taken' ? ' done' : ''}">
+    <span class="cap">${p.time} · ${M.partCaption(p)}</span>
+    ${inside.length ? html`<ul class="items">${inside.map(medItem)}</ul>` : ''}
+    ${outside.length ? html`<ul class="items">${inside.length ? html`<li class="sub">Наружно</li>` : ''}${outside.map(medItem)}</ul>` : ''}
+    ${p.status === 'taken' ? html`<form class="taken" data-form="med-untake">${partInputs(p)}
+      <span>${icon('check', 18, 2.5)} ${doneWord(p)} в ${hhmm(p.taken_at)}</span>
+      <button class="linkbtn" type="submit">отменить</button></form>`
+    : canTake ? html`<form data-form="med-take">${partInputs(p)}
+      <button class="btn white" type="submit">${icon('check', 20)} ${takeWord(p)}</button></form>` : ''}
+  </div>`;
+}
+
+/** Строки лекарства в «Курсах»: как пить, сколько осталось, запас. */
+function medLines(m, st) {
+  const n = m.slots.length;
+  const food = M.foodText(m);
+  const how = M.isOutside(m) ? `Наружно · ${M.timesWord(n)} · ${M.doseText(m)}`
+    : `${M.timesWord(n)} ${m.dose_qty === null ? `· ${m.dose_unit}` : M.qtyEach(m.dose_qty, m.dose_unit)}${food ? ` · ${food}` : ''}`;
+  let left;
+  if (st.state === 'done') {
+    left = `Курс закончился ${short(st.end)}`;
+  } else if (!st.end) {
+    left = st.state === 'future' ? `Начнём ${short(st.from)} · бессрочно` : 'Бессрочно';
+  } else if (st.intakes === 0) {
+    left = 'Сегодня последний день — всё выпито';
+  } else {
+    const head = st.state === 'future'
+      ? `Начнём ${short(st.from)} · ${M.daysWord(st.days)} (до ${short(st.end)})`
+      : `${cap1(M.leftWord(st.days))} ${M.daysWord(st.days)} (до ${short(st.end)})`;
+    left = [head, st.intakes !== null ? M.intakesWord(st.intakes) : '', st.pieces !== null ? M.qty(st.pieces, m.dose_unit) : '']
+      .filter(Boolean).join(' · ');
+  }
+  let stock = null;
+  if (st.stock && st.state !== 'done') {
+    const have = M.qty(m.stock, m.dose_unit);
+    if (!st.stock.left) stock = { warn: true, text: 'Запас кончился — купить' };
+    else if (st.end && st.stock.short) stock = { warn: true, text: `Запаса хватит до ${short(st.stock.until)} — докупить ${M.qty(st.stock.short, m.dose_unit)}` };
+    else if (st.end) stock = { warn: false, text: `Запас ${have} — хватит до конца курса` };
+    else stock = { warn: false, text: `Запас ${have} — хватит до ${short(st.stock.until)}` };
+  }
+  return { how, left, stock };
+}
+
+export function medsView({ state, today, now, flash }) {
+  const at = now || `${today}T09:00`;
+  const header = html`<header class="top">
+  <div><small>${long(today)}</small><h1>Таблетки</h1></div>
+  <a class="iconbtn" href="#/med/new" aria-label="Добавить лекарство">${icon('plus')}</a>
+</header>`;
+  if (!state.meds.length) {
+    return page('Таблетки', 'meds', html`${header}<main class="stack">${flashes(flash)}
+  <div class="empty">Здесь будет график лекарств: что и сколько пить утром, днём и вечером, сколько дней осталось — и напоминания в Календаре iPhone.</div>
+  <a class="btn" href="#/med/new">${icon('plus', 20)} Добавить лекарство</a>
+  <p class="note">Есть файл со списком лекарств? «Ещё» → «Вставить мои данные».</p>
+</main>`);
+  }
+
+  const next = M.nextIntake(state, at);
+  const plan = M.dayPlan(state, at);
+  let hero;
+  if (next) {
+    const parts = M.dayPlan(state, at, next.date).filter((p) => p.slot === next.slot);
+    const canTake = next.date <= today;
+    const lbl = next.kind === 'now' ? 'Сейчас' : next.date === today ? 'Следующий приём'
+      : next.date === addDays(today, 1) ? 'Завтра' : `Следующий приём — ${short(next.date)}`;
+    const last = plan.filter((p) => p.status === 'taken' && !(p.date === next.date && p.slot === next.slot)).at(-1);
+    hero = html`<section class="hero" aria-label="Приём лекарств">
+    <div class="col6">
+      <span class="lbl">${lbl}</span>
+      <span class="big">${M.SLOT_NAMES[next.slot]} · ${next.time}</span>
+      <span class="why">${M.partSummary(parts.flatMap((p) => p.meds))}</span>
+    </div>
+    ${parts.map((p) => heroPart(p, canTake))}
+    ${last ? html`<form class="taken" data-form="med-untake">${partInputs(last)}
+      <span>${icon('check', 18, 2.5)} ${partName(last)}: ${doneWord(last).toLowerCase()} в ${hhmm(last.taken_at)}</span>
+      <button class="linkbtn" type="submit">отменить</button></form>` : ''}
+  </section>`;
+  } else {
+    hero = html`<div class="empty">По графику сейчас пить нечего: курсы закончились. Новое лекарство — кнопка «+».</div>`;
+  }
+
+  const todaySec = html`<section class="sec">
+    <h2>Сегодня</h2>
+    ${plan.length ? html`<div class="list">${plan.map((p) => html`
+      <form class="row st-${p.status}" data-form="${p.status === 'taken' ? 'med-untake' : 'med-take'}">${partInputs(p)}
+        <div class="date tm"><b>${p.time}</b></div>
+        <div class="main"><span class="t">${partName(p)} · ${M.partSummary(p.meds)}</span>
+          <span class="s">${p.meds.map((m) => m.name).join(', ')}</span>
+          <span class="s st">${p.status === 'taken' ? `${doneWord(p)} в ${hhmm(p.taken_at)}` : STATUS[p.status]}</span></div>
+        <button class="btn sm ${p.status === 'taken' ? 'ghost' : 'line'}" type="submit" aria-label="${p.status === 'taken' ? 'Отменить отметку' : takeWord(p)}: ${partName(p)}">${p.status === 'taken' ? 'Отменить' : hasInside(p) ? 'Выпил' : 'Сделал'}</button>
+      </form>`)}</div>` : html`<div class="empty">Сегодня по графику приёмов нет.</div>`}
+  </section>`;
+
+  const order = { active: 0, future: 1, done: 2 };
+  const rows = state.meds.filter(M.isScheduled).map((m) => ({ m, st: M.medStatus(state, m, today) }))
+    .sort((a, b) => order[a.st.state] - order[b.st.state] || a.m.id - b.m.id);
+  const coursesSec = rows.length ? html`<section class="sec">
+    <h2>Курсы</h2>
+    <div class="list">${rows.map(({ m, st }) => {
+    const l = medLines(m, st);
+    return html`
+      <a class="row al-top${st.state === 'done' ? ' faded' : ''}" href="#/med/${m.id}">
+        <div class="main"><span class="t">${m.name}</span>
+          <span class="s">${l.how}</span>
+          <span class="s">${l.left}</span>
+          ${m.end_note && st.state !== 'done' ? html`<span class="s small">${m.end_note}</span>` : ''}
+          ${l.stock ? html`<span class="s${l.stock.warn ? ' warnink' : ''}">${l.stock.warn ? icon('warn', 14) : ''}${l.stock.text}</span>` : ''}
+        </div>
+        <span class="chev">${icon('chev', 20)}</span></a>`;
+  })}</div>
+  </section>` : '';
+
+  const asNeeded = state.meds.filter((m) => !M.isScheduled(m));
+  const asNeededSec = asNeeded.length ? html`<section class="sec">
+    <h2>По мере надобности</h2>
+    <div class="list">${asNeeded.map((m) => {
+    const end = M.medEnd(state, m);
+    return html`
+      <a class="row al-top" href="#/med/${m.id}">
+        <div class="main"><span class="t">${m.name}</span>
+          <span class="s">${M.isOutside(m) ? 'Наружно · ' : ''}${M.doseText(m)}${end ? ` · до ${short(end)}` : ''}</span>
+          ${m.end_note ? html`<span class="s small">${m.end_note}</span>` : ''}
+          ${m.note ? html`<span class="s">${m.note}</span>` : ''}
+        </div>
+        <span class="chev">${icon('chev', 20)}</span></a>`;
+  })}</div>
+  </section>` : '';
+
+  const segs = M.medSegments(state, at);
+  const remind = segs.length ? html`<section class="sec">
+    <h2>Напоминания</h2>
+    <a class="btn line" id="ics" data-ics="meds" role="button">${icon('bell', 20)} Добавить в Календарь</a>
+    <a class="note link" id="ics-alt" hidden>Не открылось? Скачать файл tabletki.ics</a>
+    <p class="note">Календарь iPhone напомнит в момент каждого приёма, что и сколько пить, — без интернета и на часах. Изменили таблетки — добавьте в Календарь ещё раз и удалите старые события.${segs.some((s) => s.capped) ? ` Напоминания ставятся на 3 месяца, до ${short(addDays(today, M.ICS_DAYS - 1))}: добавьте ещё раз через 3 месяца.` : ''}</p>
+  </section>` : '';
+
+  const times = M.SLOTS.map((s) => M.slotTime(state, s));
+  const timesSec = html`<details class="more">
+    <summary class="btn ghost">Время приёмов: ${times.join(' · ')}</summary>
+    <form class="sheet" data-form="med-slots">
+      <div class="grid2">${M.SLOTS.map((s) => html`
+        <div class="field"><label for="t-${s}">${M.SLOT_NAMES[s]}</label><input id="t-${s}" type="time" name="${s}" value="${M.slotTime(state, s)}" required></div>`)}
+      </div>
+      <button class="btn" type="submit">Сохранить время</button>
+      <p class="note">«До еды» напомнит раньше на столько минут, сколько указано у лекарства (обычно 30). Поменяли время — добавьте напоминания в Календарь ещё раз.</p>
+    </form>
+  </details>`;
+
+  return page('Таблетки', 'meds', html`${header}
+<main class="stack">
+  ${flashes(flash)}
+  ${hero}
+  ${todaySec}
+  ${coursesSec}
+  ${asNeededSec}
+  ${remind}
+  ${timesSec}
+</main>`);
+}
+
+/** Добавить или изменить лекарство. Удаление — через свою панель подтверждения. */
+export function medFormView({ state, today, flash }, medId) {
+  const m = medId === null ? null : db.med(state, medId);
+  if (medId !== null && !m) return notFound('Препарат', '#/', 'Таблетки', 'meds');
+  const v = m || {
+    name: '', route: 'inside', dose_qty: 1, dose_unit: 'таблетка', slots: ['morning'], food: 'any', food_min: null,
+    start_date: today, end_note: '', course_id: null, stock: null, note: '',
+  };
+  const end = m ? M.medEnd(state, m) : null;
+  const courses = [...db.coursesMap(state).values()];
+  const num = (x) => (x === null || x === undefined ? '' : M.fmtQty(x));
+  const on = (x) => (x ? raw(' checked') : '');
+
+  const body = html`<a class="back" href="#/">${icon('back', 24)} Таблетки</a>
+<form id="mf" data-form="med-save"${m ? html` data-id="${m.id}"` : ''} class="stack">
+  <h1 class="sm px4">${m ? m.name : 'Новое лекарство'}</h1>
+  <div class="flash" id="err" hidden></div>
+  ${flashes(flash)}
+  <div class="field"><label for="mn">Название</label><input id="mn" name="name" required value="${v.name}" placeholder="Например, Витамин D"></div>
+  <div class="field"><span class="lab">Как</span><div class="pills big">${Object.entries(M.ROUTES).map(([k, l]) => html`
+    <input type="radio" name="route" id="r-${k}" value="${k}"${on(v.route === k)}><label for="r-${k}">${l}</label>`)}</div></div>
+  <div class="grid2">
+    <div class="field"><label for="mq">Сколько за раз</label><input id="mq" name="dose_qty" inputmode="decimal" value="${num(v.dose_qty)}" placeholder="1 или 0,5"></div>
+    <div class="field"><label for="mu">Чего</label><input id="mu" name="dose_unit" list="units" value="${v.dose_unit}" placeholder="таблетка">
+      <datalist id="units">${Object.keys(M.UNITS).map((u) => html`<option value="${u}">`)}</datalist></div>
+  </div>
+  <span class="hint">Мазь или крем — оставьте число пустым и напишите, как: «нанести на очаги».</span>
+  <div class="field"><span class="lab">Когда</span><div class="pills big">${M.SLOTS.map((s) => html`
+    <input type="checkbox" name="slots" id="s-${s}" value="${s}"${on(v.slots.includes(s))}><label for="s-${s}">${M.SLOT_NAMES[s]} · ${M.slotTime(state, s)}</label>`)}</div>
+    <span class="hint">Ничего не отмечено — «по мере надобности»: без напоминаний.</span></div>
+  <div class="field"><span class="lab">Еда</span><div class="pills big">${Object.entries(M.FOODS).map(([k, l]) => html`
+    <input type="radio" name="food" id="f-${k}" value="${k}"${on(v.food === k)}><label for="f-${k}">${l}</label>`)}</div></div>
+  <div class="field"><label for="fm">За сколько минут до еды (или через сколько после)</label><input id="fm" name="food_min" inputmode="numeric" value="${v.food_min ?? ''}" placeholder="до еды — обычно 30"></div>
+  ${courses.length ? html`<div class="field"><label for="mc">Курс из «Анализов»</label>
+    <select id="mc" name="course_id" data-course-sel><option value="" data-end="">Нет — свои даты</option>${courses.map((c) => html`
+      <option value="${c.id}" data-end="${c.end_date || ''}"${v.course_id === c.id ? raw(' selected') : ''}>${c.name}${c.end_date ? ` — до ${short(c.end_date)}` : ''}</option>`)}</select>
+    <span class="hint">С курсом последний день общий: поменяете здесь — сроки анализов пересчитаются.</span></div>` : ''}
+  <div class="grid2">
+    <div class="field"><label for="ms">Первый день</label><input id="ms" type="date" name="start_date" value="${v.start_date || ''}"></div>
+    <div class="field"><label for="me">Последний день</label><input id="me" type="date" name="end_date" value="${end || ''}"></div>
+  </div>
+  <span class="hint">Последний день пустой — бессрочно.</span>
+  <div class="field"><label for="mt">Про срок (необязательно)</label><input id="mt" name="end_note" value="${v.end_note}" placeholder="Например: курс 10–14 дней"></div>
+  <div class="field"><label for="mk">Сколько есть сейчас, штук</label><input id="mk" name="stock" inputmode="decimal" value="${num(v.stock)}" placeholder="необязательно — подскажу, когда купить"></div>
+  <div class="field"><label for="mo">Заметка</label><textarea id="mo" name="note">${v.note}</textarea></div>
+</form>
+${m ? html`<details class="more mt24">
+  <summary class="btn ghost warnc">Удалить лекарство</summary>
+  <form class="sheet" data-form="med-delete" data-id="${m.id}">
+    <p class="lead">«${m.name}» пропадёт из графика. Уже добавленные события в Календаре удалите там.</p>
+    <button class="btn danger" type="submit">Да, удалить</button>
+  </form>
+</details>` : ''}`;
+  const cta = html`<div class="cta"><div class="in"><button class="btn" type="submit" form="mf">${m ? 'Сохранить' : 'Добавить'}</button></div></div>`;
+  return page(m ? m.name : 'Новое лекарство', 'meds', body, { cta, wrap: ' has-cta' });
 }
 
 // ---------- маршруты ----------
@@ -709,7 +950,10 @@ export function render(hash, ctx) {
   const [path, query = ''] = h.split('?');
   const params = new URLSearchParams(query);
   let m;
-  if (path === '/' || path === '') return homeView(ctx);
+  if (path === '/' || path === '') return medsView(ctx);
+  if (path === '/labs') return homeView(ctx);
+  if (path === '/med/new') return medFormView(ctx, null);
+  if ((m = /^\/med\/(\d+)$/.exec(path))) return medFormView(ctx, +m[1]);
   if (path === '/plan') return planView(ctx, params);
   if ((m = /^\/visit\/(\d+)$/.exec(path))) return visitView(ctx, +m[1]);
   if ((m = /^\/visit\/(\d+)\/prep$/.exec(path))) return prepView(ctx, +m[1]);

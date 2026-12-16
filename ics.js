@@ -2,7 +2,11 @@
 // Календарь iOS показывает не больше 2 сигналов на событие, поэтому каждое напоминание —
 // отдельное событие со своим сигналом. Время и тексты — из reminders.js (перенос labs/reminders.py).
 // Время «плавающее» (без TZID и без Z): 12:00 — это 12:00 по часам телефона.
-import { addDays, addMinutes, combine } from './dates.js';
+// Таблетки — повторяющиеся события (RRULE:FREQ=DAILY;UNTIL=…), отрезки с постоянным составом считает meds.js.
+import { addDays, addMinutes, combine, dtDate } from './dates.js';
+import {
+  ICS_DAYS, SLOT_NAMES, doseText, foodText, isOutside, medSegments, partSummary, totalText,
+} from './meds.js';
 import {
   D3_AT, EVE_AT, MORNING_BEFORE_MIN, RESULT_AT, TITLES,
   resultDate, textAfter, textD3, textEve, textMorning,
@@ -96,10 +100,13 @@ export function buildIcs(events, { uid = 'visit', stamp = new Date() } = {}) {
   for (const e of events) {
     lines.push(
       'BEGIN:VEVENT',
-      `UID:${e.kind}-${uid}@zdorovie.pwa`,
+      `UID:${e.uid || `${e.kind}-${uid}`}@zdorovie.pwa`,
       `DTSTAMP:${ds}`,
       `DTSTART:${icsLocal(e.start)}`,
       `DTEND:${icsLocal(addMinutes(e.start, e.minutes))}`,
+    );
+    if (e.rrule) lines.push(`RRULE:${e.rrule}`);
+    lines.push(
       `SUMMARY:${escapeText(e.summary)}`,
       `DESCRIPTION:${escapeText(e.description)}`,
     );
@@ -122,6 +129,65 @@ export function buildIcs(events, { uid = 'visit', stamp = new Date() } = {}) {
 export function visitIcs(v, tests, { now = null, stamp = new Date(), salt = '' } = {}) {
   const events = visitEvents(v, tests, now);
   return { events, text: buildIcs(events, { uid: `v${v.id}${salt ? `-${salt}` : ''}`, stamp }) };
+}
+
+// ---------- таблетки: повторяющиеся события ----------
+
+const PILL_MIN = 15;
+
+/** Короткая устойчивая метка (FNV-1a): одинаковый состав → одинаковый UID при повторном добавлении. */
+export function shortHash(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+function pillLine(m) {
+  if (isOutside(m)) return `Наружно: ${m.name} — ${doseText(m)}`;
+  const food = foodText(m);
+  return `• ${m.name} — ${doseText(m)}${food ? `, ${food}` : ''}`;
+}
+
+/** Одно событие на отрезок с постоянным составом: каждый день в это время, сигнал в момент приёма. */
+export function medsEvents(state, now, salt = '') {
+  return medSegments(state, now).map((s) => {
+    const slot = SLOT_NAMES[s.slot].toLowerCase();
+    const total = totalText(s.meds);
+    const outside = s.meds.some(isOutside);
+    let summary;
+    if (s.part === 'before') summary = `Таблетки: ${slot}, до еды — ${total || s.meds.map((m) => m.name).join(', ')}`;
+    else if (total) summary = `Таблетки: ${slot} — ${total}${outside ? ' + наружно' : ''}`;
+    else summary = `${SLOT_NAMES[s.slot]}: ${partSummary(s.meds)} — ${s.meds.map((m) => m.name).join(', ')}`;
+    const head = s.part === 'before' ? `За ${s.min} мин до еды:` : '';
+    const description = [head, ...s.meds.map(pillLine), 'Выпили — отметьте в приложении «Здоровье».']
+      .filter(Boolean).join('\n');
+    const tag = shortHash(`${s.key}|${s.capped ? 'open' : s.until}`);
+    return {
+      kind: 'pill',
+      uid: `pill-${s.slot}-${s.part}-${tag}${salt ? `-${salt}` : ''}`,
+      start: combine(s.start, s.time),
+      minutes: PILL_MIN,
+      alarm: 0,
+      rrule: s.until > s.start ? `FREQ=DAILY;UNTIL=${icsLocal(combine(s.until, s.time))}` : '',
+      summary,
+      description,
+      capped: s.capped,
+    };
+  });
+}
+
+/** Файл .ics со всеми приёмами на 90 дней. capped — есть бессрочные или длинные курсы: добавить снова через 3 месяца. */
+export function medsIcs(state, { now, stamp = new Date(), salt = '' } = {}) {
+  const events = medsEvents(state, now, salt);
+  return {
+    events,
+    text: buildIcs(events, { uid: 'meds', stamp }),
+    capped: events.some((e) => e.capped),
+    last: addDays(dtDate(now), ICS_DAYS - 1),
+  };
 }
 
 export const icsDataUrl = (text) => 'data:text/calendar;charset=utf-8,' + encodeURIComponent(text);

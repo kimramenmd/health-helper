@@ -1,4 +1,4 @@
-// Хранение в телефоне. Состояние (назначения, курсы, визиты, результаты, шаги, описи документов) —
+// Хранение в телефоне. Состояние (назначения, курсы, визиты, результаты, шаги, описи документов, таблетки) —
 // JSON в localStorage с версией схемы. Сами файлы документов — в IndexedDB (байты + тип).
 // Копия — один JSON: состояние + файлы в base64, из неё восстанавливается всё.
 import * as db from './db.js';
@@ -42,11 +42,18 @@ export function save(state, storage = globalThis.localStorage) {
   }
 }
 
-/** «Загрузить мои данные»: назначения из файла формата seed.from_dict. Документы «Карты» остаются. */
+/** «Загрузить мои данные»: назначения из файла формата seed.from_dict. Документы «Карты» остаются.
+ *  Таблетки (meds) и время приёмов (med_slots) заменяются, только если они есть в файле. */
 export function importSeed(current, data) {
   const next = db.emptyState();
   next.documents = current.documents;
   next.salt = current.salt;
+  const has = (k) => Boolean(data && typeof data === 'object' && k in data);
+  if (!has('meds')) {
+    next.meds = current.meds || [];
+    next.med_log = current.med_log || {};
+  }
+  if (!has('med_slots')) next.med_slots = current.med_slots || next.med_slots;
   db.loadSeed(next, data);
   return next;
 }

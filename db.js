@@ -1,10 +1,11 @@
 // Состояние приложения и действия над ним. Перенос labs/db.py (что хранится и как меняется)
 // и проверок из app/main.py. Здесь нет браузера: сохранение в телефоне — в store.js.
-import { fmt, parseISO, parseTime } from './dates.js';
+import { fmt, isISO, parseISO, parseTime } from './dates.js';
+import { DEFAULT_SLOTS, FOODS, PARTS, ROUTES, SLOTS, takeSlot, untakeSlot } from './meds.js';
 import { PREPS, getPrep } from './prep.js';
 import { checkCondition, evaluate, recalc, toInt } from './rules.js';
 
-export const SCHEMA = 1; // версия формата данных в телефоне
+export const SCHEMA = 2; // версия формата данных в телефоне (2 — раздел «Таблетки»)
 
 export const MATERIALS = ['кровь', 'кал', 'моча', 'мазок', 'инструментальное'];
 export const TEST_STATUSES = ['planned', 'scheduled', 'done', 'cancelled'];
@@ -33,6 +34,9 @@ export function emptyState() {
     documents: [],
     prep: {}, // копия наборов подготовки на момент загрузки (как таблица prep_instructions)
     salt: '', // случайная метка установки — для UID событий календаря
+    meds: [], // лекарства (раздел «Таблетки»)
+    med_slots: { ...DEFAULT_SLOTS }, // время приёмов
+    med_log: {}, // отметки «выпил»: «ГГГГ-ММ-ДД|слот|часть» → {taken_at, ids, used}
   };
 }
 
@@ -100,11 +104,87 @@ export function makeTest(t) {
   };
 }
 
-/** Разбор JSON в формате seed.from_dict: {courses, tests, next_steps}. */
+/** Лекарство с полями по умолчанию. Без приёмов (slots: []) — «по мере надобности». */
+export function makeMed(m, { needId = true } = {}) {
+  const what = `Лекарство ${m && m.name ? `«${m.name}»` : ''}`.trim();
+  obj(m, what);
+  const route = oneOf(m.route, Object.keys(ROUTES), 'inside', `${what}, route`);
+  const dose = optNum(m.dose_qty, `${what}, dose_qty`);
+  if (dose !== null && !(dose > 0)) fail(`${what}: доза должна быть больше нуля`);
+  const unit = str(m.dose_unit).trim() || (dose === null ? '' : 'таблетка');
+  if (dose === null && !unit) fail(`${what}: нет дозы`);
+  const slots = list(m.slots, `${what}, slots`);
+  for (const s of slots) if (!SLOTS.includes(s)) fail(`${what}: неизвестный приём «${s}»`);
+  const foodMin = optInt(m.food_min, `${what}, food_min`);
+  if (foodMin !== null && (foodMin < 0 || foodMin > 240)) fail(`${what}: минут до/после еды — от 0 до 240`);
+  const start = optDate(m.start_date, `${what}, start_date`);
+  const end = optDate(m.end_date, `${what}, end_date`);
+  const stock = optNum(m.stock, `${what}, stock`);
+  if (stock !== null && stock < 0) fail(`${what}: запас не может быть меньше нуля`);
+  const courseId = m.course_id === undefined || m.course_id === null ? null : id(m.course_id, `${what}, course_id`);
+  return {
+    id: needId ? id(m.id, what) : null,
+    name: str(m.name).trim() || fail('Лекарство без названия'),
+    route,
+    dose_qty: dose,
+    dose_unit: unit,
+    slots: SLOTS.filter((s) => slots.includes(s)),
+    food: route === 'outside' ? 'any' : oneOf(m.food, Object.keys(FOODS), 'any', `${what}, food`),
+    food_min: route === 'outside' ? null : foodMin,
+    start_date: start,
+    end_date: end,
+    end_note: str(m.end_note).trim(),
+    course_id: courseId,
+    stock,
+    note: str(m.note),
+  };
+}
+
+/** Время приёмов: неверное — по умолчанию. */
+export function cleanSlots(x) {
+  const out = { ...DEFAULT_SLOTS };
+  if (x && typeof x === 'object' && !Array.isArray(x)) {
+    for (const s of SLOTS) {
+      try { out[s] = parseTime(x[s]); } catch { /* остаётся по умолчанию */ }
+    }
+  }
+  return out;
+}
+
+const LOG_KEY = /^(\d{4}-\d{2}-\d{2})\|([a-z]+)\|([a-z]+)$/;
+
+/** Отметки «выпил»: битые записи пропускаем, остальное — как есть. */
+export function cleanLog(x) {
+  const out = {};
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return out;
+  for (const [k, v] of Object.entries(x)) {
+    const m = LOG_KEY.exec(k);
+    if (!m || !isISO(m[1]) || !SLOTS.includes(m[2]) || !PARTS.includes(m[3]) || !v || typeof v !== 'object') continue;
+    const used = {};
+    if (v.used && typeof v.used === 'object') {
+      for (const [i, u] of Object.entries(v.used)) if (/^\d+$/.test(i) && typeof u === 'number' && u >= 0) used[i] = u;
+    }
+    out[k] = { taken_at: str(v.taken_at), ids: (Array.isArray(v.ids) ? v.ids : []).filter((i) => Number.isInteger(i)), used };
+  }
+  return out;
+}
+
+/** Лекарства курса берут его дату конца; курса нет — связь убираем, своя дата остаётся. */
+export function relinkMeds(state) {
+  for (const m of state.meds) {
+    if (m.course_id === null) continue;
+    const c = state.courses.find((x) => x.id === m.course_id);
+    if (c) m.end_date = c.end_date || null;
+    else m.course_id = null;
+  }
+}
+
+/** Разбор JSON в формате seed.from_dict: {courses, tests, next_steps} + необязательно {meds, med_slots}.
+ *  meds / med_slots / med_log — null, если в файле их нет (тогда текущие таблетки не трогаем). */
 export function fromDict(d) {
   obj(d, 'Файл');
-  if (!('tests' in d) && !('courses' in d) && !('next_steps' in d)) {
-    fail('В файле нет назначений (ожидались разделы courses, tests, next_steps)');
+  if (!('tests' in d) && !('courses' in d) && !('next_steps' in d) && !('meds' in d)) {
+    fail('В файле нет назначений (ожидались разделы courses, tests, next_steps, meds)');
   }
   const courses = list(d.courses, 'courses').map((c) => {
     obj(c, 'Курс');
@@ -121,20 +201,35 @@ export function fromDict(d) {
     return { id: id(n.id, 'Шаг'), title: str(n.title).trim() || fail('Шаг без названия'), note: str(n.note),
       approx: str(n.approx), done: Boolean(n.done) };
   });
-  for (const [name, arr] of [['courses', courses], ['tests', tests], ['next_steps', steps]]) {
+  const meds = 'meds' in d ? list(d.meds, 'meds').map((m) => makeMed(m)) : null;
+  for (const [name, arr] of [['courses', courses], ['tests', tests], ['next_steps', steps], ['meds', meds || []]]) {
     if (new Set(arr.map((x) => x.id)).size !== arr.length) fail(`${name}: id повторяются`);
   }
-  return { courses, tests, steps };
+  const courseIds = new Set(courses.map((c) => c.id));
+  for (const m of meds || []) {
+    if (m.course_id !== null && !courseIds.has(m.course_id)) fail(`Лекарство «${m.name}»: нет курса с id ${m.course_id}`);
+  }
+  return {
+    courses, tests, steps, meds,
+    med_slots: 'med_slots' in d ? cleanSlots(d.med_slots) : null,
+    med_log: 'med_log' in d ? cleanLog(d.med_log) : null,
+  };
 }
 
 /** Предзагрузка: наборы подготовки + данные из файла. Только в пустое состояние (как db.load_seed). */
 export function loadSeed(state, data) {
   if (state.tests.length) return false;
-  const { courses, tests, steps } = fromDict(data);
+  const { courses, tests, steps, meds, med_slots: slots, med_log: log } = fromDict(data);
   state.prep = Object.fromEntries([...PREPS].map(([k, p]) => [k, JSON.parse(JSON.stringify(p))]));
   state.courses = courses;
   state.tests = tests;
   state.steps = steps;
+  if (meds) {
+    state.meds = meds;
+    state.med_log = log || {};
+  }
+  if (slots) state.med_slots = slots;
+  relinkMeds(state);
   recalcAll(state);
   return true;
 }
@@ -217,6 +312,7 @@ export function recalcAll(state) {
 export function setCourseEnd(state, courseId, end) {
   const c = state.courses.find((x) => x.id === courseId);
   if (c) c.end_date = end ? parseISO(end) : null;
+  relinkMeds(state); // у таблеток этого курса — та же дата
   return recalcAll(state);
 }
 
@@ -341,6 +437,97 @@ export function addDocument(state, d) {
   return doc.id;
 }
 
+// ---------- таблетки ----------
+
+export function med(state, medId) {
+  return state.meds.find((m) => m.id === medId) || null;
+}
+
+/** Добавить (medId = null) или изменить лекарство. Связано с курсом и дата конца другая —
+ *  меняем курс через setCourseEnd: сроки анализов пересчитываются, как на экране «Анализы».
+ *  Возвращает сообщения для экрана. */
+export function saveMed(state, medId, m) {
+  const out = [];
+  if (m.course_id !== null) {
+    const c = state.courses.find((x) => x.id === m.course_id) || fail('Курс не найден');
+    if ((c.end_date || null) !== (m.end_date || null)) {
+      out.push(...setCourseEnd(state, c.id, m.end_date));
+      out.push(`Конец курса «${c.name}» теперь ${m.end_date ? fmt(m.end_date) : 'не указан'} — сроки анализов пересчитаны.`);
+    }
+  }
+  if (medId === null) {
+    state.meds.push(makeMed({ ...m, id: nextId(state.meds) }));
+  } else {
+    const cur = med(state, medId) || fail('Лекарство не найдено');
+    Object.assign(cur, makeMed({ ...m, id: cur.id }));
+  }
+  relinkMeds(state);
+  return out;
+}
+
+export function deleteMed(state, medId) {
+  state.meds = state.meds.filter((m) => m.id !== medId);
+}
+
+/** Время приёмов: по порядку утро → день → вечер → на ночь, в пределах одних суток. */
+export function setMedSlots(state, times) {
+  const out = {};
+  for (const s of SLOTS) {
+    try { out[s] = parseTime(times[s]); } catch { fail('Укажите время каждого приёма'); }
+  }
+  for (let i = 1; i < SLOTS.length; i++) {
+    if (out[SLOTS[i]] <= out[SLOTS[i - 1]]) fail('Время должно идти по порядку: утро → день → вечер → на ночь');
+  }
+  state.med_slots = out;
+}
+
+export function takeMeds(state, day, slot, part, takenAt) {
+  return takeSlot(state, parseISO(day), slot, part, takenAt);
+}
+
+export function untakeMeds(state, day, slot, part) {
+  untakeSlot(state, parseISO(day), slot, part);
+}
+
+/** Лекарство из формы. Бросает понятную ошибку — её показываем над полями. */
+export function medFromForm(f, state, today) {
+  const num = (k, what) => {
+    const v = field(f, k).trim().replace(',', '.');
+    if (!v) return null;
+    if (!/^\d+(\.\d+)?$/.test(v)) fail(`${what}: нужно число, например 1 или 0,5`);
+    return Number(v);
+  };
+  const name = field(f, 'name').trim();
+  if (!name) fail('Укажите название лекарства');
+  const route = field(f, 'route', 'inside');
+  if (!Object.hasOwn(ROUTES, route)) fail('Неверные данные формы');
+  const dose = num('dose_qty', 'Доза');
+  if (dose !== null && !(dose > 0)) fail('Доза должна быть больше нуля');
+  const unit = field(f, 'dose_unit').trim();
+  if (dose === null && !unit) fail('Укажите дозу: например «1 таблетка» или «нанести на очаги»');
+  const slots = (typeof f.getAll === 'function' ? f.getAll('slots') : [].concat(f.slots || [])).map(String);
+  const food = field(f, 'food', 'any');
+  if (!Object.hasOwn(FOODS, food)) fail('Неверные данные формы');
+  const fm = field(f, 'food_min').trim();
+  if (fm && !/^\d+$/.test(fm)) fail('Минуты до/после еды — целое число');
+  const cid = field(f, 'course_id');
+  if (cid && !state.courses.some((c) => String(c.id) === cid)) fail('Курс не найден');
+  const date = (k, what) => {
+    const v = field(f, k);
+    if (!v) return null;
+    try { return parseISO(v); } catch { return fail(`${what}: неверная дата`); }
+  };
+  const start = date('start_date', 'Первый день');
+  const end = date('end_date', 'Последний день');
+  if (start && end && end < start) fail('Последний день раньше первого');
+  if (end && !start && end < today) fail('Последний день уже прошёл');
+  return makeMed({
+    name, route, dose_qty: dose, dose_unit: unit, slots, food, food_min: fm ? Number(fm) : null,
+    start_date: start, end_date: end, end_note: field(f, 'end_note'), course_id: cid ? Number(cid) : null,
+    stock: num('stock', 'Запас'), note: field(f, 'note').trim(),
+  }, { needId: false });
+}
+
 // ---------- формы (проверки из app/main.py) ----------
 
 const field = (f, k, def = '') => {
@@ -410,7 +597,7 @@ export function normalizeState(s) {
   const schema = s.schema ?? 0;
   if (!Number.isInteger(schema) || schema < 1) fail('Это не копия приложения');
   if (schema > SCHEMA) fail('Копия сделана более новой версией приложения — обновите страницу');
-  // schema 1 — текущая; будущие миграции добавлять здесь по шагам: if (schema < 2) {...}
+  // Миграции по шагам. schema 1 → 2: появились meds, med_slots, med_log (у старых данных — пусто и по умолчанию).
   const out = emptyState();
   const base = fromDict({ courses: s.courses || [], tests: s.tests || [], next_steps: s.steps || [] });
   out.courses = base.courses;
@@ -449,6 +636,13 @@ export function normalizeState(s) {
   });
   out.prep = s.prep && typeof s.prep === 'object' ? JSON.parse(JSON.stringify(s.prep)) : {};
   out.salt = /^[a-z0-9]{1,32}$/.test(s.salt || '') ? s.salt : '';
+  if (schema >= 2) {
+    out.meds = list(s.meds, 'meds').map((m) => makeMed(m));
+    if (new Set(out.meds.map((m) => m.id)).size !== out.meds.length) fail('meds: id повторяются');
+    out.med_slots = cleanSlots(s.med_slots);
+    out.med_log = cleanLog(s.med_log);
+  }
+  relinkMeds(out);
   recalcAll(out);
   return out;
 }

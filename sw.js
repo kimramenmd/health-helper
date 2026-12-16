@@ -1,14 +1,14 @@
 // Офлайн без сервера: всё статическое — в кэше. Изменили любой файл сайта — увеличьте VERSION,
 // иначе телефон продолжит показывать старую версию.
-// Плюс два «виртуальных» адреса: ics/visit-N.ics (файл календаря из кэша, его кладёт app.js)
+// Плюс два «виртуальных» адреса: ics/visit-N.ics и ics/meds.ics (файлы календаря из кэша, их кладёт app.js)
 // и doc/N (документ «Карты» из IndexedDB) — чтобы iPhone открывал их как обычные файлы сайта.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `zdorovie-static-${VERSION}`;
 const ICS_CACHE = 'zdorovie-ics';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './app.js', './views.js', './html.js', './db.js', './store.js', './dates.js', './rules.js', './prep.js',
-  './grouping.js', './texts.js', './reminders.js', './ics.js',
+  './grouping.js', './texts.js', './reminders.js', './ics.js', './meds.js',
   './icon-180.png', './icon-192.png', './icon-512.png',
 ];
 const SCOPE = new URL('./', self.location).pathname;
@@ -61,9 +61,9 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin || !url.pathname.startsWith(SCOPE)) return;
   const rest = url.pathname.slice(SCOPE.length);
 
-  if (/^ics\/visit-\d+\.ics$/.test(rest)) {
+  if (/^ics\/(visit-\d+|meds)\.ics$/.test(rest)) {
     e.respondWith(caches.open(ICS_CACHE).then((c) => c.match(url.href, { ignoreSearch: true }))
-      .then((r) => r || new Response('Откройте визит ещё раз', { status: 404 })));
+      .then((r) => r || new Response('Откройте экран ещё раз', { status: 404 })));
     return;
   }
   const doc = /^doc\/(\d+)$/.exec(rest);
