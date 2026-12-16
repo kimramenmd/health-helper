@@ -192,6 +192,7 @@ root.addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]');
   if (!act) return;
   if (act.dataset.act === 'pick-seed') seedInput.click();
+  else if (act.dataset.act === 'paste-seed') pasteSeed();
   else if (act.dataset.act === 'pick-backup') backupInput.click();
   else if (act.dataset.act === 'backup') prepareBackup(act);
 });
@@ -361,10 +362,7 @@ async function restoreFrom(obj) {
   go('#/');
 }
 
-seedInput.addEventListener('change', async () => {
-  try {
-    const obj = await readJson(seedInput);
-    if (!obj) return;
+async function importObj(obj) {
     if (store.isBackup(obj)) { await restoreFrom(obj); return; }
     db.fromDict(obj); // сначала проверить файл, потом спрашивать про замену
     if (!db.isEmpty(state) && !window.confirm('Заменить назначения, курсы и визиты данными из файла? Документы в «Карте» останутся.')) return;
@@ -374,11 +372,30 @@ seedInput.addEventListener('change', async () => {
     persist();
     flash = ['Данные загружены.'];
     go('#/');
+}
+
+seedInput.addEventListener('change', async () => {
+  try {
+    const obj = await readJson(seedInput);
+    if (obj) await importObj(obj);
   } catch (e) {
     flash = [`Файл не подошёл: ${e.message}`];
     show();
   }
 });
+
+/** С Mac через общий буфер обмена (Handoff): скопировали на Mac → здесь «Вставить мои данные». */
+async function pasteSeed() {
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('телефон не даёт читать буфер');
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text.startsWith('{')) throw new Error('в буфере не данные — скопируйте их на Mac ещё раз');
+    await importObj(JSON.parse(text));
+  } catch (e) {
+    flash = [`Не вставилось: ${e.message}`];
+    show();
+  }
+}
 
 backupInput.addEventListener('change', async () => {
   try {

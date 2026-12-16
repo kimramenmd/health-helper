@@ -2,7 +2,7 @@
 // иначе телефон продолжит показывать старую версию.
 // Плюс два «виртуальных» адреса: ics/visit-N.ics (файл календаря из кэша, его кладёт app.js)
 // и doc/N (документ «Карты» из IndexedDB) — чтобы iPhone открывал их как обычные файлы сайта.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `zdorovie-static-${VERSION}`;
 const ICS_CACHE = 'zdorovie-ics';
 const ASSETS = [

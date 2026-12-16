@@ -100,8 +100,9 @@ export function homeView({ state, today, flash }) {
   if (db.isEmpty(state)) {
     return page('Что сдать', 'labs', html`${header}<main class="stack">${flashes(flash)}
   <div class="empty">Данных пока нет. Загрузите файл с назначениями (JSON) — здесь появятся анализы, сроки и курсы лечения. Всё хранится только в этом телефоне.</div>
-  <button class="btn" type="button" data-act="pick-seed">${icon('upload', 20)} Загрузить мои данные</button>
-  <p class="note">Есть сохранённая копия? «Ещё» → «Восстановить из копии».</p>
+  <button class="btn" type="button" data-act="paste-seed">${icon('upload', 20)} Вставить мои данные</button>
+  <button class="btn line" type="button" data-act="pick-seed">Выбрать файл</button>
+  <p class="note">«Вставить» — данные, скопированные на Mac (общий буфер iPhone и Mac). Есть сохранённая копия? «Ещё» → «Восстановить из копии».</p>
 </main>`);
   }
 
@@ -681,6 +682,7 @@ export function moreView({ state, today, flash }) {
     <h2>Мои данные</h2>
     <div class="box">
       <button class="btn" type="button" data-act="pick-seed">${icon('upload', 20)} Загрузить мои данные</button>
+      <button class="btn line" type="button" data-act="paste-seed">Вставить мои данные</button>
       <button class="btn line" type="button" data-act="backup">${icon('download', 20)} Сохранить копию</button>
       <div class="col6" id="backup-ready" hidden>
         <a class="btn" id="backup-link" download>${icon('download', 20)} Скачать копию</a>
