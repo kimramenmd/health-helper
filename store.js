@@ -2,6 +2,7 @@
 // JSON в localStorage с версией схемы. Сами файлы документов — в IndexedDB (байты + тип).
 // Копия — один JSON: состояние + файлы в base64, из неё восстанавливается всё.
 import * as db from './db.js';
+import { takeSlot } from './meds.js';
 
 export const KEY = 'zdorovie-state';
 export const APP = 'zdorovie-pwa'; // метка файла копии
@@ -93,6 +94,10 @@ export function importSeed(current, data) {
 export function applySync(current, data, updated) {
   const next = importSeed(current, data);
   next.med_log = current.med_log || {};
+  // Отметки «выпил», которые владелец назвал Claude: [{date, slot, part, at}]. Уже отмеченное в телефоне — не трогаем.
+  for (const t of Array.isArray(data && data.taken) ? data.taken : []) {
+    try { takeSlot(next, t.date, t.slot, t.part, String(t.at || `${t.date}T00:00:00`)); } catch { /* приёма нет — пропускаем */ }
+  }
   next.seed_updated = db.cleanSeedUpdated(updated);
   return next;
 }
