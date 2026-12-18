@@ -5,14 +5,15 @@ import { addDays, todayLocal } from './dates.js';
 import { icsDataUrl, medsIcs, visitIcs } from './ics.js';
 import { SLOTS } from './meds.js';
 import * as store from './store.js';
+import * as sync from './sync.js';
 import { render } from './views.js';
 
 const root = document.getElementById('app');
 const seedInput = document.getElementById('seed-file');
 const backupInput = document.getElementById('backup-file');
 
-let { state, error } = store.load();
-let flash = error ? [error] : [];
+let { state, error, recovered } = store.load();
+let flash = error ? [error] : recovered ? ['Данные восстановлены'] : [];
 // Safari и иконка на экране «Домой» на iPhone хранят данные раздельно — подсказать, если открыто не с иконки.
 if (db.isEmpty(state) && !(window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true)
     && /iPhone|iPad/.test(navigator.userAgent)) {
@@ -35,7 +36,7 @@ function show() {
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
   const d = new Date();
-  const ctx = { state, today: todayLocal(d), now: nowLocal(d), flash };
+  const ctx = { state, today: todayLocal(d), now: nowLocal(d), flash, sync: Boolean(syncCode()) };
   flash = [];
   shownDay = ctx.today;
   shownAt = d.getTime();
@@ -78,6 +79,7 @@ document.addEventListener('visibilitychange', () => {
     shownDay = todayLocal();
     show();
   }
+  if (Date.now() - syncedAt > SYNC_EVERY) syncNow();
 });
 
 // ---------- действия ----------
@@ -112,6 +114,7 @@ function handleForm(f) {
   if (kind === 'doc-upload') { upload(f, fd); return; }
   if (kind === 'add-test') { addTest(fd); return; }
   if (kind === 'med-save') { saveMed(f, fd); return; }
+  if (kind === 'sync-code') { syncSubmit(f, fd); return; }
   mutate(() => {
     switch (kind) {
       case 'med-take': {
@@ -248,6 +251,8 @@ root.addEventListener('click', (e) => {
   else if (act.dataset.act === 'paste-seed') pasteSeed();
   else if (act.dataset.act === 'pick-backup') backupInput.click();
   else if (act.dataset.act === 'backup') prepareBackup(act);
+  else if (act.dataset.act === 'sync-now') syncNow({ manual: true });
+  else if (act.dataset.act === 'sync-forget') { forgetCode(); show(); }
 });
 
 function togglePrep(b) {
@@ -501,9 +506,120 @@ async function prepareBackup(btn) {
   }
 }
 
+// ---------- синхронизация: зашифрованная копия на сайте (sync.js) ----------
+// Код хранится в телефоне. Есть код — при запуске, при возврате в приложение (не чаще раза в 10 минут)
+// и по кнопке «Обновить сейчас» забираем data.enc.json; файл новее загруженного — подставляем данные сами.
+
+const SYNC_EVERY = 10 * 60000;
+let syncedAt = 0;
+let syncing = false;
+
+function syncCode() {
+  try { return localStorage.getItem(sync.CODE_KEY) || ''; } catch { return ''; }
+}
+
+function forgetCode() {
+  try { localStorage.removeItem(sync.CODE_KEY); } catch { /* нечего забывать */ }
+}
+
+/** Файл с сайта, всегда свежий (мимо кэша). Нет интернета или файла — ошибка с quiet: true. */
+async function fetchSync() {
+  let r;
+  try {
+    r = await fetch(`${sync.SYNC_FILE}?t=${Date.now()}`, { cache: 'no-store' });
+  } catch {
+    throw Object.assign(new Error('Нет интернета — попробуйте ещё раз'), { quiet: true });
+  }
+  if (!r.ok) {
+    throw Object.assign(new Error(r.status === 404 ? 'На сайте пока нет ваших данных' : `Сайт не ответил (${r.status})`), { quiet: true });
+  }
+  try {
+    return await r.json();
+  } catch {
+    throw Object.assign(new Error('Файл на сайте не прочитался'), { quiet: true });
+  }
+}
+
+/** Подставить данные с сайта: отметки «выпил», документы и метка установки остаются. */
+function applySync(data, updated) {
+  const next = store.applySync(state, data, updated);
+  store.save(next);
+  state = next;
+  persist();
+}
+
+/** Проверить копию на сайте. manual — нажали «Обновить сейчас» (тогда говорим и «новых нет», и «нет связи»). */
+async function syncNow({ manual = false } = {}) {
+  const code = syncCode();
+  if (!code || syncing) return;
+  syncing = true;
+  syncedAt = Date.now();
+  let note = null;
+  try {
+    const file = await fetchSync();
+    if (file && file.updated === state.seed_updated) {
+      if (manual) note = 'Новых данных нет — всё уже обновлено.';
+      return;
+    }
+    const data = await sync.decryptSeed(file, code);
+    applySync(data, file.updated);
+    note = 'Данные обновлены';
+  } catch (e) {
+    if (e.badCode) {
+      forgetCode();
+      note = 'Код не подошёл — введите его заново';
+    } else if (!e.quiet || manual) {
+      note = `Данные с сайта не загрузились: ${e.message}`;
+    }
+  } finally {
+    syncing = false;
+    if (note) {
+      flash = [note];
+      show();
+    }
+  }
+}
+
+/** Форма «Восстановить мои данные»: проверить код на файле с сайта, запомнить его и подставить данные. */
+async function syncSubmit(f, fd) {
+  const err = f.querySelector('.sync-err');
+  const btn = f.querySelector('button[type=submit]');
+  const fail = (msg) => {
+    err.textContent = msg;
+    err.hidden = false;
+    btn.disabled = false;
+    btn.textContent = 'Восстановить';
+  };
+  const code = sync.normCode(fd.get('password'));
+  if (!code) { fail('Введите код'); return; }
+  btn.disabled = true;
+  btn.textContent = 'Проверяю…';
+  let file;
+  let data;
+  try {
+    file = await fetchSync();
+    data = await sync.decryptSeed(file, code);
+  } catch (e) {
+    fail(e.badCode ? 'Код не подошёл. Проверьте буквы и цифры.' : e.message);
+    return;
+  }
+  try {
+    applySync(data, file.updated);
+  } catch (e) {
+    fail(`Данные с сайта не подошли: ${e.message}`);
+    return;
+  }
+  try { localStorage.setItem(sync.CODE_KEY, code); } catch { /* данные уже подставлены, код спросим снова */ }
+  syncedAt = Date.now();
+  flash = ['Готово. Код сохранён — если данные пропадут, они вернутся сами'];
+  go('#/');
+}
+
 // ---------- запуск ----------
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+persist(); // попросить Safari не стирать данные приложения
 show();
+syncNow();

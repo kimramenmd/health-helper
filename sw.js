@@ -1,14 +1,16 @@
-// Офлайн без сервера: всё статическое — в кэше. Изменили любой файл сайта — увеличьте VERSION,
-// иначе телефон продолжит показывать старую версию.
+// Офлайн без сервера: всё статическое — в кэше. Есть интернет — сначала берём свежий файл с сайта
+// (и обновляем кэш), нет — отдаём из кэша. Так новая версия приложения видна сразу. VERSION всё равно
+// поднимайте при правках — тогда телефон заново скачает все файлы и удалит старый кэш.
 // Плюс два «виртуальных» адреса: ics/visit-N.ics и ics/meds.ics (файлы календаря из кэша, их кладёт app.js)
 // и doc/N (документ «Карты» из IndexedDB) — чтобы iPhone открывал их как обычные файлы сайта.
-const VERSION = 'v4';
+// data.enc.json (зашифрованные данные) не кэшируем никогда: app.js сам берёт его с сайта.
+const VERSION = 'v5';
 const CACHE = `zdorovie-static-${VERSION}`;
 const ICS_CACHE = 'zdorovie-ics';
 const ASSETS = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './app.js', './views.js', './html.js', './db.js', './store.js', './dates.js', './rules.js', './prep.js',
-  './grouping.js', './texts.js', './reminders.js', './ics.js', './meds.js',
+  './grouping.js', './texts.js', './reminders.js', './ics.js', './meds.js', './sync.js',
   './icon-180.png', './icon-192.png', './icon-512.png',
 ];
 const SCOPE = new URL('./', self.location).pathname;
@@ -71,8 +73,27 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(docResponse(Number(doc[1])).catch(() => new Response('Файл не открылся', { status: 500 })));
     return;
   }
-  // Страница и файлы приложения — из кэша, без кэша — из сети.
-  const key = req.mode === 'navigate' ? './index.html' : req;
-  e.respondWith(caches.open(CACHE).then((c) => c.match(key, { ignoreSearch: true }))
-    .then((m) => m || fetch(req)));
+  if (rest === 'data.enc.json') return; // мимо кэша, прямо в сеть
+  // Страница и файлы приложения — сначала из сети, без сети — из кэша.
+  e.respondWith(networkFirst(req));
 });
+
+/** Свежий файл с сайта (с проверкой у сервера, cache: 'no-cache') → в кэш; сеть не ответила — из кэша. */
+async function networkFirst(req) {
+  const nav = req.mode === 'navigate';
+  // Любая страница приложения — это index.html (как раньше); запрос страницы нельзя переслать с другими настройками.
+  const key = nav ? new URL('./index.html', self.location).href : req;
+  const c = await caches.open(CACHE);
+  try {
+    const r = await fetch(key, { cache: 'no-cache' });
+    if (r.ok && r.type === 'basic') {
+      c.put(key, r.clone()).catch(() => {});
+      return r;
+    }
+    const m = await c.match(key, { ignoreSearch: true });
+    return m || r;
+  } catch {
+    const m = await c.match(key, { ignoreSearch: true });
+    return m || Response.error();
+  }
+}

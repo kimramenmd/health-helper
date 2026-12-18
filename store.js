@@ -21,16 +21,46 @@ function withSalt(state) {
   return state;
 }
 
-/** Прочитать состояние. Повреждённые данные не затираем: откладываем под отдельным ключом. */
+const BROKEN = `${KEY}-broken-`;
+
+/** Отложенные повреждённые копии, самая свежая — первой. */
+export function brokenKeys(storage = globalThis.localStorage) {
+  const out = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k && k.startsWith(BROKEN) && /^\d+$/.test(k.slice(BROKEN.length))) out.push(k);
+  }
+  return out.sort((a, b) => Number(b.slice(BROKEN.length)) - Number(a.slice(BROKEN.length)));
+}
+
+/** Прочитать состояние. Повреждённые данные не затираем: откладываем под отдельным ключом (и никогда не удаляем).
+ *  Данных нет, но есть отложенная копия — пробуем прочитать самую свежую текущей версией приложения
+ *  (вдруг её не читала старая версия): прочиталась — возвращаем её, recovered: true. */
 export function load(storage = globalThis.localStorage) {
   const text = storage.getItem(KEY);
-  if (!text) return { state: withSalt(db.emptyState()), error: null };
+  if (!text) {
+    const [newest] = brokenKeys(storage);
+    if (newest) {
+      try {
+        const state = withSalt(db.normalizeState(JSON.parse(storage.getItem(newest))));
+        save(state, storage);
+        return { state, error: null, recovered: true };
+      } catch { /* не читается и сейчас — копия остаётся лежать */ }
+    }
+    return { state: withSalt(db.emptyState()), error: null, recovered: false };
+  }
   try {
-    return { state: withSalt(db.normalizeState(JSON.parse(text))), error: null };
+    return { state: withSalt(db.normalizeState(JSON.parse(text))), error: null, recovered: false };
   } catch (e) {
-    storage.setItem(`${KEY}-broken-${Date.now()}`, text);
+    const msg = `Сохранённые данные не прочитались (${e.message}).`;
+    try {
+      storage.setItem(`${BROKEN}${Date.now()}`, text);
+    } catch {
+      // Отложить не получилось (места нет) — оставляем данные под основным ключом, ничего не теряем.
+      return { state: withSalt(db.emptyState()), error: `${msg} Они остались в телефоне, восстановите из копии.`, recovered: false };
+    }
     storage.removeItem(KEY);
-    return { state: withSalt(db.emptyState()), error: `Сохранённые данные не прочитались (${e.message}). Восстановите из копии.` };
+    return { state: withSalt(db.emptyState()), error: `${msg} Восстановите из копии.`, recovered: false };
   }
 }
 
@@ -55,6 +85,15 @@ export function importSeed(current, data) {
   }
   if (!has('med_slots')) next.med_slots = current.med_slots || next.med_slots;
   db.loadSeed(next, data);
+  return next;
+}
+
+/** Данные с сайта (синхронизация): как importSeed, но отметки «выпил» (med_log), документы «Карты» и метка
+ *  установки остаются из телефона. updated — когда сделан файл на сайте: по ней видно, что уже загружено. */
+export function applySync(current, data, updated) {
+  const next = importSeed(current, data);
+  next.med_log = current.med_log || {};
+  next.seed_updated = db.cleanSeedUpdated(updated);
   return next;
 }
 

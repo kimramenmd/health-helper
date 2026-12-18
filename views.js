@@ -75,6 +75,35 @@ function page(title, tab, body, { cta = '', wrap = '' } = {}) {
 
 const flashes = (items) => (items || []).map((w) => html`<div class="flash">${w}</div>`);
 
+// ---------- синхронизация: код от зашифрованной копии на сайте ----------
+
+/** «Восстановить мои данные» — настоящая форма входа (имя + пароль): iPhone предложит сохранить код
+ *  в «Паролях» (iCloud) и потом сам подставит его по Face ID. Поведение — в app.js (data-form="sync-code"). */
+function syncForm() {
+  return html`<form class="box" data-form="sync-code">
+    <span class="lead"><b>Восстановить мои данные</b></span>
+    <p class="note">Введите код — назначения и таблетки загрузятся с сайта (там они зашифрованы, без кода их не прочитать). iPhone предложит сохранить код в «Паролях».</p>
+    <div class="field"><label for="sync-user">Имя</label><input id="sync-user" name="username" autocomplete="username" value="Здоровье" readonly></div>
+    <div class="field"><label for="sync-code">Код</label><input id="sync-code" type="password" name="password" autocomplete="current-password" placeholder="Код из 12 букв и цифр" autocapitalize="off" autocorrect="off" spellcheck="false" required></div>
+    <div class="flash sync-err" role="alert" hidden></div>
+    <button class="btn" type="submit">Восстановить</button>
+  </form>`;
+}
+
+/** Запасные способы загрузить данные — маленькими ссылками под формой кода. */
+const seedLinks = () => html`<div class="between">
+    <button class="linkbtn" type="button" data-act="paste-seed">Вставить мои данные</button>
+    <button class="linkbtn" type="button" data-act="pick-seed">Выбрать файл</button>
+  </div>`;
+
+/** «2026-12-18T09:05:00Z» → «18.12 12:05» (время телефона). */
+export function stamp(iso) {
+  const d = new Date(iso || '');
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 // ---------- «Что сдать» (home.html) ----------
 
 function why(t, cs, rs) {
@@ -94,17 +123,19 @@ function afterColon(line) {
   return i >= 0 ? line.slice(i + 2) : '';
 }
 
-export function homeView({ state, today, flash }) {
+export function homeView({ state, today, flash, sync }) {
   const header = html`<header class="top">
   <div><small>${long(today)}</small><h1>Что сдать</h1></div>
   <a class="iconbtn" href="#/add" aria-label="Добавить назначение">${icon('plus')}</a>
 </header>`;
 
   if (db.isEmpty(state)) {
+    // Кода нет — главное здесь форма кода, файл и буфер — запасные ссылки. Код есть — данные придут сами.
     return page('Что сдать', 'labs', html`${header}<main class="stack">${flashes(flash)}
   <div class="empty">Данных пока нет. Загрузите файл с назначениями (JSON) — здесь появятся анализы, сроки и курсы лечения. Всё хранится только в этом телефоне.</div>
-  <button class="btn" type="button" data-act="paste-seed">${icon('upload', 20)} Вставить мои данные</button>
-  <button class="btn line" type="button" data-act="pick-seed">Выбрать файл</button>
+  ${sync ? html`<button class="btn" type="button" data-act="paste-seed">${icon('upload', 20)} Вставить мои данные</button>
+  <button class="btn line" type="button" data-act="pick-seed">Выбрать файл</button>` : html`${syncForm()}
+  ${seedLinks()}`}
   <p class="note">«Вставить» — данные, скопированные на Mac (общий буфер iPhone и Mac). Есть сохранённая копия? «Ещё» → «Восстановить из копии».</p>
 </main>`);
   }
@@ -671,15 +702,25 @@ export function docView({ state }, docId) {
 
 // ---------- «Ещё» (settings.html) ----------
 
-export function moreView({ state, today, flash }) {
+export function moreView({ state, today, flash, sync }) {
   const line = db.isEmpty(state) ? 'Данных пока нет'
     : nextLine(db.tests(state), db.visits(state), db.coursesMap(state), db.resultsMap(state), today);
+  const when = stamp(state.seed_updated);
   const body = html`<header class="top"><div><h1>Ещё</h1></div></header>
 <main class="stack">
   ${flashes(flash)}
   <section class="sec">
     <h2>Быстрый ответ</h2>
     <div class="list"><div class="row"><div class="main"><span class="t">Что ближайшее</span><span class="s" id="next">${line}</span></div></div></div>
+  </section>
+  <section class="sec">
+    <h2>Синхронизация</h2>
+    ${sync ? html`<div class="box">
+      <span class="lead">Включена · ${when ? `обновлено ${when}` : 'данные с сайта ещё не загружались'}</span>
+      <button class="btn line" type="button" data-act="sync-now">Обновить сейчас</button>
+      <button class="linkbtn" type="button" data-act="sync-forget">Ввести другой код</button>
+      <p class="note">Данные пропали из телефона — вернутся сами при следующем открытии с интернетом. Отметки «выпил» и документы «Карты» при обновлении остаются.</p>
+    </div>` : syncForm()}
   </section>
   <section class="sec">
     <h2>Мои данные</h2>
@@ -699,7 +740,7 @@ export function moreView({ state, today, flash }) {
     <h2>Напоминания</h2>
     <div class="box"><span class="lead">Напоминания ставит Календарь iPhone: для таблеток — на экране «Таблетки», для анализов — в визите, кнопка «Добавить в Календарь».</span></div>
   </section>
-  <p class="note">Данные лежат только в этом телефоне, ни на какой сервер не отправляются. Если удалить приложение с экрана «Домой», данные удалятся вместе с ним — заранее сохраните копию.</p>
+  <p class="note">Данные лежат в этом телефоне, телефон их никуда не отправляет. С синхронизацией назначения и таблетки ещё и на сайте — зашифрованные, без кода их не прочитать. Документы «Карты» — только в телефоне: если удалить приложение с экрана «Домой», они удалятся вместе с ним — заранее сохраните копию.</p>
 </main>`;
   return page('Ещё', 'more', body);
 }
@@ -768,16 +809,19 @@ function medLines(m, st) {
   return { how, left, stock };
 }
 
-export function medsView({ state, today, now, flash }) {
+export function medsView({ state, today, now, flash, sync }) {
   const at = now || `${today}T09:00`;
   const header = html`<header class="top">
   <div><small>${long(today)}</small><h1>Таблетки</h1></div>
   <a class="iconbtn" href="#/med/new" aria-label="Добавить лекарство">${icon('plus')}</a>
 </header>`;
   if (!state.meds.length) {
+    // Кода нет — первым делом форма «Восстановить мои данные» (данные с сайта), добавить вручную — ниже.
     return page('Таблетки', 'meds', html`${header}<main class="stack">${flashes(flash)}
   <div class="empty">Здесь будет график лекарств: что и сколько пить утром, днём и вечером, сколько дней осталось — и напоминания в Календаре iPhone.</div>
-  <a class="btn" href="#/med/new">${icon('plus', 20)} Добавить лекарство</a>
+  ${sync ? '' : html`${syncForm()}
+  ${seedLinks()}`}
+  <a class="btn${sync ? '' : ' line'}" href="#/med/new">${icon('plus', 20)} Добавить лекарство</a>
   <p class="note">Есть файл со списком лекарств? «Ещё» → «Вставить мои данные».</p>
 </main>`);
   }

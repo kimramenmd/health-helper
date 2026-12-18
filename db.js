@@ -37,7 +37,15 @@ export function emptyState() {
     meds: [], // лекарства (раздел «Таблетки»)
     med_slots: { ...DEFAULT_SLOTS }, // время приёмов
     med_log: {}, // отметки «выпил»: «ГГГГ-ММ-ДД|слот|часть» → {taken_at, ids, used}
+    seed_updated: '', // когда сделан файл с сайта (data.enc.json), из которого данные; '' — не с сайта
   };
+}
+
+const SEED_UPDATED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?$/;
+
+/** Метка «когда сделан файл с сайта»: только время в формате ISO, иначе ''. */
+export function cleanSeedUpdated(x) {
+  return typeof x === 'string' && SEED_UPDATED.test(x) ? x : '';
 }
 
 export function isEmpty(state) {
@@ -636,6 +644,8 @@ export function normalizeState(s) {
   });
   out.prep = s.prep && typeof s.prep === 'object' ? JSON.parse(JSON.stringify(s.prep)) : {};
   out.salt = /^[a-z0-9]{1,32}$/.test(s.salt || '') ? s.salt : '';
+  // seed_updated — необязательное поле (синхронизация с сайтом), схему не меняет: нет — значит ''.
+  out.seed_updated = cleanSeedUpdated(s.seed_updated);
   if (schema >= 2) {
     out.meds = list(s.meds, 'meds').map((m) => makeMed(m));
     if (new Set(out.meds.map((m) => m.id)).size !== out.meds.length) fail('meds: id повторяются');
