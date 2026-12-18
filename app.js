@@ -13,6 +13,11 @@ const backupInput = document.getElementById('backup-file');
 
 let { state, error } = store.load();
 let flash = error ? [error] : [];
+// Safari и иконка на экране «Домой» на iPhone хранят данные раздельно — подсказать, если открыто не с иконки.
+if (db.isEmpty(state) && !(window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true)
+    && /iPhone|iPad/.test(navigator.userAgent)) {
+  flash.push('Открыто в Safari. Данные приложения хранятся отдельно — откройте его с иконки на экране «Домой».');
+}
 let urls = []; // временные ссылки на файлы текущего экрана
 
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
