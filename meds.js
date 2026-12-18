@@ -1,4 +1,4 @@
-// Таблетки: график приёма по группам (утро, день, вечер, на ночь), остатки, запас, отметки «выпил».
+// Таблетки: график приёма по группам (утро, день, ближе к вечеру, вечер, на ночь), остатки, запас, отметки «выпил».
 // Приём (слот) делится на подгруппы: «до еды» (время слота − food_min) и «основная» (время слота:
 // во время / после еды / неважно + наружное). Отметка «выпил» — на подгруппу: ключ «ГГГГ-ММ-ДД|слот|часть».
 // Лекарства без приёмов (slots: []) — «по мере надобности»: без напоминаний и остатков.
@@ -6,10 +6,10 @@
 import { addDays, addMinutes, combine, diffDays, dtDate, dtTime, maxDate } from './dates.js';
 import { plural } from './texts.js';
 
-export const SLOTS = ['morning', 'day', 'evening', 'night'];
+export const SLOTS = ['morning', 'day', 'afternoon', 'evening', 'night'];
 export const PARTS = ['before', 'main'];
-export const SLOT_NAMES = { morning: 'Утро', day: 'День', evening: 'Вечер', night: 'На ночь' };
-export const DEFAULT_SLOTS = { morning: '08:00', day: '14:00', evening: '20:00', night: '22:30' };
+export const SLOT_NAMES = { morning: 'Утро', day: 'День', afternoon: 'Ближе к вечеру', evening: 'Вечер', night: 'На ночь' };
+export const DEFAULT_SLOTS = { morning: '08:00', day: '14:00', afternoon: '17:00', evening: '20:00', night: '22:30' };
 export const FOODS = { before: 'До еды', with: 'Во время еды', after: 'После еды', any: 'Не важно' };
 export const ROUTES = { inside: 'Внутрь', outside: 'Наружно' };
 export const BEFORE_MIN = 30; // «до еды» без числа — за 30 минут

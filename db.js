@@ -477,14 +477,18 @@ export function deleteMed(state, medId) {
   state.meds = state.meds.filter((m) => m.id !== medId);
 }
 
-/** Время приёмов: по порядку утро → день → вечер → на ночь, в пределах одних суток. */
+const slotTimeOf = (state, s) => (state.med_slots && state.med_slots[s]) || DEFAULT_SLOTS[s];
+
+/** Время приёмов: по порядку утро → день → ближе к вечеру → вечер → на ночь, в пределах одних суток. */
 export function setMedSlots(state, times) {
   const out = {};
   for (const s of SLOTS) {
-    try { out[s] = parseTime(times[s]); } catch { fail('Укажите время каждого приёма'); }
+    // приёма нет в форме (старая версия экрана) — прежнее время; пустое поле — ошибка
+    const t = times[s] === undefined ? slotTimeOf(state, s) : times[s];
+    try { out[s] = parseTime(t); } catch { fail('Укажите время каждого приёма'); }
   }
   for (let i = 1; i < SLOTS.length; i++) {
-    if (out[SLOTS[i]] <= out[SLOTS[i - 1]]) fail('Время должно идти по порядку: утро → день → вечер → на ночь');
+    if (out[SLOTS[i]] <= out[SLOTS[i - 1]]) fail('Время должно идти по порядку: утро → день → ближе к вечеру → вечер → на ночь');
   }
   state.med_slots = out;
 }

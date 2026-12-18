@@ -4,7 +4,7 @@
 // Плюс два «виртуальных» адреса: ics/visit-N.ics и ics/meds.ics (файлы календаря из кэша, их кладёт app.js)
 // и doc/N (документ «Карты» из IndexedDB) — чтобы iPhone открывал их как обычные файлы сайта.
 // data.enc.json (зашифрованные данные) не кэшируем никогда: app.js сам берёт его с сайта.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const CACHE = `zdorovie-static-${VERSION}`;
 const ICS_CACHE = 'zdorovie-ics';
 const ASSETS = [
