@@ -14,10 +14,16 @@ const backupInput = document.getElementById('backup-file');
 
 let { state, error, recovered } = store.load();
 let flash = error ? [error] : recovered ? ['Данные восстановлены'] : [];
-// Safari и иконка на экране «Домой» на iPhone хранят данные раздельно — подсказать, если открыто не с иконки.
-if (db.isEmpty(state) && !(window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true)
-    && /iPhone|iPad/.test(navigator.userAgent)) {
-  flash.push('Открыто в Safari. Данные приложения хранятся отдельно — откройте его с иконки на экране «Домой».');
+// Открыто не с иконки (ссылка в чате, Safari, частный режим) — iPhone может стирать данные при закрытии.
+// Предупреждаем на каждом экране, пока не откроют с иконки на экране «Домой».
+const NOT_INSTALLED = 'Открыто не с иконки — здесь вход и отметки «выпил» могут стираться. В Safari нажмите «Поделиться» → «На экран «Домой»» и открывайте приложение только с иконки.';
+// Вход по ссылке: …/#k=КОД — код запоминается сам, вводить не нужно.
+{
+  const m = /^#\/?k[=/]([a-z0-9-]{8,40})$/i.exec(window.location.hash);
+  if (m) {
+    try { localStorage.setItem('zdorovie-sync-code', m[1].toLowerCase().replace(/-/g, '')); } catch { /* спросим код формой */ }
+    history.replaceState(null, '', window.location.pathname + '#/');
+  }
 }
 let urls = []; // временные ссылки на файлы текущего экрана
 
@@ -36,7 +42,8 @@ function show() {
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
   const d = new Date();
-  const ctx = { state, today: todayLocal(d), now: nowLocal(d), flash, sync: Boolean(syncCode()) };
+  const warn = isIOS && !standalone ? [NOT_INSTALLED] : [];
+  const ctx = { state, today: todayLocal(d), now: nowLocal(d), flash: [...warn, ...flash], sync: Boolean(syncCode()) };
   flash = [];
   shownDay = ctx.today;
   shownAt = d.getTime();
